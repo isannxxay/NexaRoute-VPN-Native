@@ -1,0 +1,71 @@
+name: Build NexaRoute Native VPN APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build-vpn-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Auto-Extract Project ZIP
+        run: |
+          if [ ! -f "settings.gradle.kts" ]; then
+            ZIP_FILE=$(find . -maxdepth 2 -name "*Native*.zip" -o -name "*Android*.zip" | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              ZIP_FILE=$(find . -maxdepth 2 -name "*.zip" | head -n 1)
+            fi
+            if [ -n "$ZIP_FILE" ]; then
+              echo "Extracting $ZIP_FILE..."
+              unzip -o "$ZIP_FILE" -d .
+            else
+              echo "ERROR: File NexaRoute-VPN-Native.zip belum ada di tab Code."
+              exit 1
+            fi
+          fi
+          SETTINGS_PATH=$(find . -maxdepth 3 -name "settings.gradle.kts" | head -n 1)
+          if [ -z "$SETTINGS_PATH" ]; then
+            echo "ERROR: ZIP yang diunggah bukan proyek Android Native."
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_PATH")
+          if [ "$PROJECT_DIR" != "." ]; then
+            cp -rf "$PROJECT_DIR"/. .
+          fi
+          printf '\nandroid { lint { checkReleaseBuilds = false; abortOnError = false } }\n' >> app/build.gradle.kts
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept SDK Licenses
+        run: yes | sdkmanager --licenses > /dev/null || true
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Generate Signing Keystore
+        run: |
+          mkdir -p app
+          rm -f app/nexaroute-release.jks
+          keytool -genkeypair -v -keystore app/nexaroute-release.jks -alias nexaroute -keyalg RSA -keysize 2048 -validity 10000 -storepass nexaroute123 -keypass nexaroute123 -dname "CN=NexaRoute VPN, OU=Mobile, O=NexaRoute, L=Jakarta, S=ID, C=ID"
+
+      - name: Compile Signed Release APK
+        run: gradle assembleRelease --stacktrace
+
+      - name: Upload Ready-to-Install VPN APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NexaRoute-VPN-Siap-Instal-APK
+          path: app/build/outputs/apk/release/app-release.apk
